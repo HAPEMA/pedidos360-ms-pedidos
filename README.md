@@ -287,3 +287,18 @@ Los tests no llaman a internet ni a ms-catalogo real:
 - **Docker:** `docker build -t ms-pedidos .` (multi-stage, JDK 17 → JRE 17). Clúster RabbitMQ y overlay de apps en la raíz:
   [`docs/RABBITMQ.md`](../docs/RABBITMQ.md).
 - **Topología, flujos y manejo de ACK/NACK/DLQ:** [`docs/RABBITMQ.md`](../docs/RABBITMQ.md).
+
+## Streaming con Kafka
+
+Complementa a RabbitMQ: no cambia endpoints ni respuestas. Está **apagado** salvo `KAFKA_ENABLED=true`.
+
+| Tópico (`app.kafka.topics.*`) | Contenido | Clave | Particiones / réplicas | Limpieza |
+|---|---|---|---|---|
+| `adopciones.eventos` | Historial: `PEDIDO_CREADO`, `ANIMAL_ASIGNADO`, `ADOPCION_CONFIRMADA`, `PEDIDO_ELIMINADO` | `pedidoId` | 3 / 3 | `delete`, 7 días |
+| `adopciones.estado` | Estado actual de cada pedido; *tombstone* al eliminarlo | `pedidoId` | 3 / 3 | `compact` |
+
+- Productor idempotente con `acks=all`, reintentos y compresión `lz4`; serializador `JacksonJsonSerializer` sobre DTO (`event/kafka`).
+- El envío ocurre en un hilo aparte (`messaging/kafka/AdopcionStreamPublisher`): si Kafka no responde, la petición HTTP no se ve afectada.
+- Variables: `KAFKA_ENABLED`, `KAFKA_BOOTSTRAP_SERVERS`, `KAFKA_REPLICAS` (3), `KAFKA_MIN_ISR` (2).
+- El clúster (3 Zookeeper, 3 brokers, Kafka UI) está en el repo raíz, `docker-compose.kafka.yml`.
+

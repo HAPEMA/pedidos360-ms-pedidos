@@ -1,4 +1,4 @@
-# Mensajería asíncrona (RabbitMQ). Host y credenciales por variables de entorno;
+# Mensajería asíncrona (RabbitMQ y Kafka). Host y credenciales por variables de entorno;
 # los defaults son solo para desarrollo local (broker en localhost).
 spring:
   rabbitmq:
@@ -10,6 +10,27 @@ spring:
       simple:
         acknowledge-mode: manual
         prefetch: 10
+  kafka:
+    bootstrap-servers: ${KAFKA_BOOTSTRAP_SERVERS:localhost:9092,localhost:9093,localhost:9094}
+    producer:
+      key-serializer: org.apache.kafka.common.serialization.StringSerializer
+      value-serializer: org.springframework.kafka.support.serializer.JacksonJsonSerializer
+      acks: all                # espera a las réplicas en sincronía (min.insync.replicas=2)
+      retries: 5
+      compression-type: lz4
+      properties:
+        "[enable.idempotence]": true          # los reintentos no duplican ni desordenan mensajes
+        "[max.in.flight.requests.per.connection]": 5
+        "[linger.ms]": 10
+        "[max.block.ms]": 5000
+        "[request.timeout.ms]": 10000
+        "[delivery.timeout.ms]": 30000
+        # El consumidor usa sus propias clases: no se envía el nombre de la clase Java en las cabeceras.
+        "[spring.json.add.type.headers]": false
+    admin:
+      properties:
+        "[request.timeout.ms]": 5000
+        "[default.api.timeout.ms]": 10000
 
 # Único lugar donde viven los nombres de exchanges, colas y routing keys.
 app:
@@ -22,6 +43,23 @@ app:
       pedido-creado: pedido.creado
       animal-asignado: animal.asignado
       adopcion-confirmada: adopcion.confirmada
+  kafka:
+    # Apagado por defecto: sin KAFKA_ENABLED=true el servicio se comporta exactamente como antes.
+    enabled: ${KAFKA_ENABLED:false}
+    topics:
+      eventos:                       # historial de hechos; se borra por antigüedad
+        nombre: adopciones.eventos
+        particiones: 3
+        replicas: ${KAFKA_REPLICAS:3}
+        min-insync-replicas: ${KAFKA_MIN_ISR:2}
+        cleanup-policy: delete
+        retencion: 7d
+      estado:                        # estado actual por pedido; se compacta
+        nombre: adopciones.estado
+        particiones: 3
+        replicas: ${KAFKA_REPLICAS:3}
+        min-insync-replicas: ${KAFKA_MIN_ISR:2}
+        cleanup-policy: compact
 
 # El broker no debe afectar al /actuator/health existente (health check del balanceador):
 # sin RabbitMQ el servicio sigue sirviendo HTTP, solo se pausa la mensajería.

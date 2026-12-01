@@ -8,6 +8,7 @@ import cl.duoc.pedidos.service.PedidoOperacion;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import cl.duoc.pedidos.messaging.EventoPublisher;
+import cl.duoc.pedidos.messaging.kafka.AdopcionStreamPublisher;
 import cl.duoc.pedidos.dto.PedidoResponse;
 import cl.duoc.pedidos.service.PedidoService;
 import cl.duoc.pedidos.service.UsuarioActual;
@@ -38,9 +39,12 @@ public class PedidoController {
     private final PedidoService service;
     private final EventoPublisher eventos;
 
-    public PedidoController(PedidoService service, EventoPublisher eventos) {
+    private final AdopcionStreamPublisher stream;
+
+    public PedidoController(PedidoService service, EventoPublisher eventos, AdopcionStreamPublisher stream) {
         this.service = service;
         this.eventos = eventos;
+        this.stream = stream;
     }
 
     @GetMapping
@@ -59,6 +63,8 @@ public class PedidoController {
         PedidoResponse creado = service.crear(request, UsuarioActual.desde(auth), authorizationRecibido(auth));
         // service.crear ya hizo commit: el pedido existe en la BD. Si Rabbit falla, el publisher solo loguea.
         eventos.publicar(PedidoCreadoEvent.de(creado, subDe(auth)));
+        // Kafka complementa a RabbitMQ: historial y estado para analítica. Tampoco hace fallar la request.
+        stream.pedidoCreado(creado, subDe(auth));
         // Location relativa: detrás del API Gateway el host interno del EC2 no debe filtrarse.
         return ResponseEntity.created(URI.create("/api/pedidos/" + creado.id())).body(creado);
     }
@@ -69,6 +75,7 @@ public class PedidoController {
         // El estado ya está guardado; si Rabbit falla, el publisher solo loguea.
         publicarSiHaySub(op, () -> eventos.publicar(new AnimalAsignadoEvent(
                 op.pedido().id(), op.pedido().especieId(), op.usuarioSub(), Instant.now())));
+        stream.animalAsignado(op.pedido(), op.usuarioSub());
         return op.pedido();
     }
 
@@ -78,6 +85,7 @@ public class PedidoController {
         publicarSiHaySub(op, () -> eventos.publicar(new AdopcionConfirmadaEvent(
                 op.pedido().id(), op.pedido().especieId(), op.pedido().especieNombre(),
                 op.usuarioSub(), Instant.now())));
+        stream.adopcionConfirmada(op.pedido(), op.usuarioSub());
         return op.pedido();
     }
 
@@ -111,5 +119,6 @@ public class PedidoController {
     @ResponseStatus(HttpStatus.NO_CONTENT)
     public void eliminar(@PathVariable Long id) {
         service.eliminar(id);
+        stream.pedidoEliminado(id);
     }
 }
